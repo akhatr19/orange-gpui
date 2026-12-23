@@ -695,10 +695,7 @@ impl WaylandWindowState {
     }
 
     pub fn inset(&self) -> Pixels {
-        match self.decorations {
-            WindowDecorations::Server => px(0.0),
-            WindowDecorations::Client => self.client_inset.unwrap_or(px(0.0)),
-        }
+        crate::fast::wayland_geometry::inset(&self.surface_state, self.decorations, self.client_inset)
     }
 }
 
