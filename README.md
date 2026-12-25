@@ -1,3 +1,28 @@
+# orange-gpui
+
+A Linux-focused fork of [GPUI Fast 0.1.17](https://github.com/longbridge/gpui-fast/tree/v0.1.17).
+
+<details>
+<summary>Changes from GPUI Fast</summary>
+
+- **Fixed Wayland tray panel sizing.** Layer-shell surfaces now include client-side shadows in their full dimensions, keeping the panel size stable when it repaints on hover.
+- **Reusable Wayland windows.** The fork-only `gpui_linux::native_window::NativeWindowExt` extension unmaps and remaps ordinary and layer-shell windows while retaining their renderer; unsupported backends and xdg popups use the caller’s fallback. Upstream `Window` and `PlatformWindow` remain unchanged.
+- **Correct initial display scaling.** Wayland windows use the selected output’s logical geometry and scale before their first buffer, including fractional and mixed-scale displays.
+- **Output-aware popup placement.** Logical output geometry supports fractional scaling and trigger-relative layer-shell placement, constrained to the selected output.
+- **Responsive Wayland startup.** Connection and registry preparation run on a worker while the foreground executor continues processing work.
+- **Shared WGPU pipelines.** Compatible windows on the same context reuse pipelines and bind-group layouts. A new context starts with a fresh cache.
+
+</details>
+
+**Cargo integration** — The [Linux](compat/orange-linux/Cargo.toml) and
+[WGPU](compat/orange-wgpu/Cargo.toml) compatibility manifests build this fork’s
+sources against the published GPUI Fast 0.1.17 types. The renderer uses registry
+`wgpu = 30.0.1`; it does not inherit the fork workspace’s Git WGPU dependency.
+See [consumer setup](docs/consumer-builds.md) for workspace patches, required
+sibling checkouts, and reproducibility limits.
+
+---
+
 # GPUI Fast
 
 A performance-focused fork of [Zed's GPUI](https://gpui.rs) with incremental rendering and native window composition. [v0.1.0](https://github.com/longbridge/gpui-fast/releases/tag/v0.1.0) is available on crates.io. The project remains experimental.

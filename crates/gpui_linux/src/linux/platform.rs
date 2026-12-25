@@ -290,19 +290,21 @@ async fn listen_for_system_power_events(
 /// registered on it once, and the current [`DisplayConnection`] adds and removes its own sources
 /// as the app switches between the display modes it allows.
 pub(crate) struct LinuxPlatform {
-    common: Rc<RefCell<LinuxCommon>>,
+    #[cfg(feature = "wayland")]
+    pub(crate) fast_startup: crate::fast::wayland_startup::Startup,
+    pub(crate) common: Rc<RefCell<LinuxCommon>>,
     /// The event loop, until `run` takes it.
-    event_loop: RefCell<Option<EventLoop<'static, ()>>>,
+    pub(crate) event_loop: RefCell<Option<EventLoop<'static, ()>>>,
     loop_handle: LoopHandle<'static, ()>,
-    connection: RefCell<DisplayConnection>,
-    allowed_modes: WindowingModes,
+    pub(crate) connection: RefCell<DisplayConnection>,
+    pub(crate) allowed_modes: WindowingModes,
     /// The mode to start in, applied when `run` starts. Windowed in the process's own
     /// environment when unset.
-    initial_windowing: RefCell<Option<WindowingRequest>>,
+    pub(crate) initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Taken by the connection made when `run` starts.
-    startup_environment: RefCell<Option<StartupEnvironment>>,
+    pub(crate) startup_environment: RefCell<Option<StartupEnvironment>>,
     /// A requested switch waiting for the event loop to apply it.
-    pending_mode: RefCell<Option<WindowingRequest>>,
+    pub(crate) pending_mode: RefCell<Option<WindowingRequest>>,
     transition_waiter: RefCell<Option<oneshot::Sender<anyhow::Result<()>>>>,
 }
 
@@ -311,13 +313,13 @@ pub(crate) struct LinuxPlatform {
 /// Both are taken from the environment when the platform is created, before it starts any
 /// threads, and are only meaningful for the connection made then.
 #[derive(Default)]
-struct StartupEnvironment {
+pub(crate) struct StartupEnvironment {
     #[cfg(feature = "wayland")]
     activation_token: Option<String>,
     /// The socket `WAYLAND_SOCKET` names: a connection to the compositor that the process which
     /// started us already opened.
     #[cfg(feature = "wayland")]
-    wayland_socket: Option<std::os::unix::net::UnixStream>,
+    pub(crate) wayland_socket: Option<std::os::unix::net::UnixStream>,
 }
 
 impl LinuxPlatform {
@@ -336,6 +338,8 @@ impl LinuxPlatform {
         LinuxCommon::register_sources(&common, &loop_handle, main_receiver, power_receiver)
             .expect("failed to register Linux event sources");
         Self {
+            #[cfg(feature = "wayland")]
+            fast_startup: crate::fast::wayland_startup::Startup::default(),
             common,
             event_loop: RefCell::new(Some(event_loop)),
             loop_handle,
@@ -355,7 +359,7 @@ impl LinuxPlatform {
     /// Panics if the allowed modes don't allow the initial mode, or if its display server can't
     /// be reached, since the app can't start. A windowed initial mode whose environment names no
     /// allowed display server starts headless when that's allowed.
-    fn connect_initially(&self) {
+    pub(crate) fn connect_initially(&self) {
         let request = self
             .initial_windowing
             .borrow_mut()
@@ -389,7 +393,7 @@ impl LinuxPlatform {
         }
     }
 
-    fn with_common<R>(&self, function: impl FnOnce(&mut LinuxCommon) -> R) -> R {
+    pub(crate) fn with_common<R>(&self, function: impl FnOnce(&mut LinuxCommon) -> R) -> R {
         function(&mut self.common.borrow_mut())
     }
 
@@ -424,7 +428,10 @@ impl LinuxPlatform {
                         loop_handle,
                         common,
                         environment,
-                        startup.wayland_socket,
+                        crate::fast::wayland_startup::take_registry(
+                            &self.fast_startup,
+                            environment,
+                        )?,
                         activation_token,
                     )?,
                 ))
@@ -474,7 +481,10 @@ impl LinuxPlatform {
     ///
     /// Runs between event-loop iterations, so no event source is mid-dispatch when the
     /// connection's sources are added or removed.
-    fn apply_pending_mode(&self) {
+    pub(crate) fn apply_pending_mode(&self) {
+        if crate::fast::wayland_startup::defer_mode(self) {
+            return;
+        }
         let Some(mode) = self.pending_mode.borrow().clone() else {
             return;
         };
@@ -660,24 +670,7 @@ impl Platform for LinuxPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
-        self.connect_initially();
-        on_finish_launching();
-
-        let mut event_loop = self
-            .event_loop
-            .borrow_mut()
-            .take()
-            .expect("App is already running");
-        event_loop
-            .run(None, &mut (), |_| self.apply_pending_mode())
-            .log_err();
-
-        let quit = self.with_common(|common| common.callbacks.quit.take());
-        if let Some(mut fun) = quit {
-            fun();
-        }
-        #[cfg(feature = "x11")]
-        crate::linux::wait_for_clipboard_handovers();
+        crate::fast::wayland_startup::run(self, on_finish_launching)
     }
 
     fn quit(&self) {
@@ -1666,7 +1659,7 @@ pub(super) fn capslock_from_xkb(keymap_state: &State) -> gpui::Capslock {
 /// [`CompositorGpuHint`] that the GPU adapter selection code can use to
 /// prioritize the compositor's rendering device.
 #[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) fn compositor_gpu_hint_from_dev_t(dev: u64) -> Option<gpui_wgpu::CompositorGpuHint> {
+pub(crate) fn compositor_gpu_hint_from_dev_t(dev: u64) -> Option<gpui_wgpu::CompositorGpuHint> {
     fn dev_major(dev: u64) -> u32 {
         ((dev >> 8) & 0xfff) as u32 | (((dev >> 32) & !0xfff) as u32)
     }

@@ -11,6 +11,7 @@ use wgpu::TextureFormat;
 
 #[derive(Clone)]
 pub struct WgpuContext {
+    pub(crate) fast_pipeline_cache: crate::fast::pipelines::Cache,
     pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -320,6 +321,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            fast_pipeline_cache: crate::fast::pipelines::Cache::default(),
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
         }
     }
@@ -420,6 +422,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            fast_pipeline_cache: crate::fast::pipelines::Cache::default(),
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
@@ -464,6 +467,7 @@ impl WgpuContext {
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                #[cfg(not(feature = "fast-wgpu-30"))]
                 default_queue: wgpu::QueueDescriptor::default(),
             })
             .await

@@ -91,57 +91,58 @@ impl rwh::HasDisplayHandle for RawWindow {
 }
 
 #[derive(Debug)]
-struct InProgressConfigure {
+pub(crate) struct InProgressConfigure {
     size: Option<Size<Pixels>>,
     fullscreen: bool,
     maximized: bool,
     resizing: bool,
-    visibility: WindowVisibility,
-    tiling: Tiling,
+    pub(crate) visibility: WindowVisibility,
+    pub(crate) tiling: Tiling,
 }
 
 pub struct WaylandWindowState {
-    surface_state: WaylandSurfaceState,
+    pub(crate) fast_native: crate::fast::native_window::State,
+    pub(crate) surface_state: WaylandSurfaceState,
     parent: Option<WaylandWindowStatePtr>,
     /// Child surfaces mapped to whether they block this window's input (dialogs
     /// block, popups don't). Children are closed before this window closes.
-    children: FxHashMap<ObjectId, bool>,
+    pub(crate) children: FxHashMap<ObjectId, bool>,
     pub surface: wl_surface::WlSurface,
     app_id: Option<String>,
     appearance: WindowAppearance,
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     viewport: Option<wp_viewport::WpViewport>,
-    outputs: HashMap<ObjectId, Output>,
-    display: Option<(ObjectId, Output)>,
+    pub(crate) outputs: HashMap<ObjectId, Output>,
+    pub(crate) display: Option<(ObjectId, Output)>,
     pub(crate) globals: Globals,
     /// Taken when the window is dropped. Its GPU objects use the Wayland connection, so they
     /// mustn't outlive the window, which a display mode switch relies on.
     pub(crate) renderer: Option<WgpuRenderer>,
     pub(crate) fast_composition: crate::fast::composition::wayland::Composition,
-    bounds: Bounds<Pixels>,
-    scale: f32,
+    pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) scale: f32,
     input_handler: Option<PlatformInputHandler>,
-    decorations: WindowDecorations,
-    background_appearance: WindowBackgroundAppearance,
+    pub(crate) decorations: WindowDecorations,
+    pub(crate) background_appearance: WindowBackgroundAppearance,
     fullscreen: bool,
     maximized: bool,
     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
-    visibility: WindowVisibility,
+    pub(crate) visibility: WindowVisibility,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
     pub(crate) client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
-    active: bool,
-    hovered: bool,
-    redraw_requested: bool,
-    presentation: PresentationState,
-    pending_frame_callback: Option<wl_callback::WlCallback>,
-    in_progress_configure: Option<InProgressConfigure>,
+    pub(crate) active: bool,
+    pub(crate) hovered: bool,
+    pub(crate) redraw_requested: bool,
+    pub(crate) presentation: PresentationState,
+    pub(crate) pending_frame_callback: Option<wl_callback::WlCallback>,
+    pub(crate) in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
-    client_inset: Option<Pixels>,
+    pub(crate) client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
@@ -313,7 +314,7 @@ pub struct WaylandXdgSurfaceState {
 }
 
 pub struct WaylandLayerSurfaceState {
-    layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    pub(crate) layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     anchor: Anchor,
 }
 
@@ -399,7 +400,7 @@ impl WaylandSurfaceState {
         }
     }
 
-    fn toplevel(&self) -> Option<&xdg_toplevel::XdgToplevel> {
+    pub(crate) fn toplevel(&self) -> Option<&xdg_toplevel::XdgToplevel> {
         if let WaylandSurfaceState::Xdg(WaylandXdgSurfaceState { toplevel, .. }) = self {
             Some(toplevel)
         } else {
@@ -483,7 +484,7 @@ impl WaylandSurfaceState {
     /// An exclusive edge must be a single edge that the surface is anchored to,
     /// otherwise the compositor raises a fatal `invalid_exclusive_edge` protocol
     /// error. An invalid edge is logged and ignored. Returns whether it applied.
-    fn apply_exclusive_edge(
+    pub(crate) fn apply_exclusive_edge(
         layer_surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
         anchor: Anchor,
         edge: Anchor,
@@ -548,11 +549,11 @@ impl WaylandSurfaceState {
 
 #[derive(Clone)]
 pub struct WaylandWindowStatePtr {
-    state: Rc<RefCell<WaylandWindowState>>,
-    callbacks: Rc<RefCell<Callbacks>>,
-    frame_loop: Rc<Cell<FrameLoop>>,
+    pub(crate) state: Rc<RefCell<WaylandWindowState>>,
+    pub(crate) callbacks: Rc<RefCell<Callbacks>>,
+    pub(crate) frame_loop: Rc<Cell<FrameLoop>>,
     frame_ping: Ping,
-    scheduled_frame_at: Rc<Cell<Option<Instant>>>,
+    pub(crate) scheduled_frame_at: Rc<Cell<Option<Instant>>>,
 }
 
 impl WaylandWindowState {
@@ -609,6 +610,7 @@ impl WaylandWindowState {
         }
 
         Ok(Self {
+            fast_native: crate::fast::native_window::State::default(),
             fast_composition: crate::fast::composition::wayland::Composition::new(
                 &globals,
                 &client,
@@ -695,12 +697,16 @@ impl WaylandWindowState {
     }
 
     pub fn inset(&self) -> Pixels {
-        crate::fast::wayland_geometry::inset(&self.surface_state, self.decorations, self.client_inset)
+        crate::fast::wayland_geometry::inset(
+            &self.surface_state,
+            self.decorations,
+            self.client_inset,
+        )
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PresentationState {
+pub(crate) enum PresentationState {
     Unpresented,
     Presented,
     RetryBeforeFirstPresent,
@@ -757,7 +763,7 @@ mod presentation_state_tests {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FrameLoop {
+pub(crate) enum FrameLoop {
     Unconfigured,
     Ticking,
     RescheduleRequested,
@@ -778,6 +784,7 @@ pub enum ImeInput {
 
 impl Drop for WaylandWindow {
     fn drop(&mut self) {
+        crate::fast::native_window::unregister(&self.0);
         self.0.frame_loop.set(FrameLoop::Parked);
 
         let mut state = self.0.state.borrow_mut();
@@ -855,6 +862,7 @@ impl WaylandWindow {
         popup_grab: Option<(u32, wl_seat::WlSeat)>,
         target_output: Option<wl_output::WlOutput>,
     ) -> anyhow::Result<(Self, ObjectId)> {
+        let fast_native = crate::fast::native_window::State::new(&params, target_output.clone());
         let surface = globals.compositor.create_surface(&globals.qh, ());
         let surface_state = WaylandSurfaceState::new(
             &surface,
@@ -894,6 +902,8 @@ impl WaylandWindow {
             frame_ping,
             scheduled_frame_at: Rc::new(Cell::new(None)),
         });
+
+        crate::fast::native_window::register(&this.0, fast_native);
 
         // Kick things off
         surface.commit();
@@ -951,6 +961,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn frame(&self, signal_at: Option<Instant>, signal_source: FrameRequestSource) {
+        if crate::fast::native_window::hidden(self) {
+            return;
+        }
         self.frame_loop.set(FrameLoop::Ticking);
         let mut state = self.state.borrow_mut();
         state.resize_throttle = false;
@@ -1053,6 +1066,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn schedule_frame(&self) {
+        if crate::fast::native_window::hidden(self) {
+            return;
+        }
         match self.frame_loop.get() {
             FrameLoop::Parked => {
                 self.frame_loop.set(FrameLoop::Scheduled);
@@ -1069,12 +1085,12 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    fn request_redraw(&self) {
+    pub(crate) fn request_redraw(&self) {
         self.state.borrow_mut().redraw_requested = true;
         self.schedule_frame();
     }
 
-    fn update_ime_enabled(&self) {
+    pub(crate) fn update_ime_enabled(&self) {
         let mut state = self.state.borrow_mut();
         if !state.active {
             return;
@@ -1101,6 +1117,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
+        let Some(fast_epoch) = crate::fast::native_window::configure_epoch(self) else {
+            return;
+        };
         if let xdg_surface::Event::Configure { serial } = event {
             {
                 let mut state = self.state.borrow_mut();
@@ -1172,6 +1191,9 @@ impl WaylandWindowStatePtr {
                     }
                 }
             }
+            if !crate::fast::native_window::configure_current(self, fast_epoch) {
+                return;
+            }
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
 
@@ -1193,6 +1215,7 @@ impl WaylandWindowStatePtr {
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             update_window(state);
             if initial_configure {
+                crate::fast::native_window::initial_scale(self);
                 self.frame(None, FrameRequestSource::NativeCallback);
             } else {
                 self.request_redraw();
@@ -1236,6 +1259,10 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_fractional_scale_event(&self, event: wp_fractional_scale_v1::Event) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            crate::fast::native_window::preferred_scale(
+                &mut self.state.borrow_mut().fast_native,
+                scale as f32 / 120.0,
+            );
             self.rescale(scale as f32 / 120.0);
             self.request_redraw();
         }
@@ -1485,6 +1512,10 @@ impl WaylandWindowStatePtr {
             wl_surface::Event::PreferredBufferScale { factor } => {
                 // We use `WpFractionalScale` instead to set the scale if it's available
                 if state.globals.fractional_scale_manager.is_none() {
+                    crate::fast::native_window::preferred_scale(
+                        &mut state.fast_native,
+                        factor as f32,
+                    );
                     state.surface.set_buffer_scale(factor);
                     drop(state);
                     self.rescale(factor as f32);
@@ -1618,6 +1649,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
+        if crate::fast::native_window::hidden(self) {
+            return;
+        }
         if self.is_blocked() {
             return;
         }
@@ -1685,7 +1719,7 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    fn report_visibility(&self, visibility: WindowVisibility) {
+    pub(crate) fn report_visibility(&self, visibility: WindowVisibility) {
         let callback = self.callbacks.borrow_mut().visibility_change.take();
         if let Some(mut callback) = callback {
             callback(visibility);
@@ -1937,9 +1971,7 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_title(&mut self, title: &str) {
-        if let Some(toplevel) = self.borrow().surface_state.toplevel() {
-            toplevel.set_title(title.to_string());
-        }
+        crate::fast::native_window::set_title(&self.0, title)
     }
 
     fn set_app_id(&mut self, app_id: &str) {
@@ -1947,6 +1979,7 @@ impl PlatformWindow for WaylandWindow {
         if let Some(toplevel) = state.surface_state.toplevel() {
             toplevel.set_app_id(app_id.to_owned());
         }
+        crate::fast::native_window::set_app_id(&mut state.fast_native, app_id);
         state.app_id = Some(app_id.to_owned());
     }
 

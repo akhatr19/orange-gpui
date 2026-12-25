@@ -9,9 +9,14 @@
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
 #[cfg(feature = "wayland")]
+pub mod native_window;
+#[cfg(feature = "wayland")]
 pub(crate) mod wayland_connection;
 #[cfg(feature = "wayland")]
 pub(crate) mod wayland_geometry;
+#[cfg(feature = "wayland")]
+pub(crate) mod wayland_outputs;
+pub(crate) mod wayland_startup;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_focus;
 #[cfg(feature = "x11")]

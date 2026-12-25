@@ -13,6 +13,7 @@ path = "src/gpui_wgpu.rs"
 doctest = false
 
 [features]
+fast-wgpu-30 = []
 default = []
 bench-support = ["gpui/bench-support", "dep:image"]
 font-kit = ["dep:font-kit"]

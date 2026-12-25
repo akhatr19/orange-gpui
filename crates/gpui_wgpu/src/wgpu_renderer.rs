@@ -133,7 +133,7 @@ pub(crate) struct WgpuPipelines {
     pub(crate) subpixel_sprites: Option<wgpu::RenderPipeline>,
     pub(crate) poly_sprites: wgpu::RenderPipeline,
     #[allow(dead_code)]
-    surfaces: wgpu::RenderPipeline,
+    pub(crate) surfaces: wgpu::RenderPipeline,
 }
 
 /// One frame allocation of instance data, ready to bind.
@@ -183,8 +183,9 @@ pub(crate) enum InstanceData {
 pub(crate) struct WgpuResources {
     pub(crate) device: Arc<wgpu::Device>,
     pub(crate) queue: Arc<wgpu::Queue>,
-    pub(crate) pipelines: WgpuPipelines,
-    pub(crate) bind_group_layouts: WgpuBindGroupLayouts,
+    pub(crate) pipelines: crate::fast::pipelines::SharedPipelines,
+    pub(crate) fast_pipeline_cache: crate::fast::pipelines::Cache,
+    pub(crate) bind_group_layouts: crate::fast::pipelines::SharedLayouts,
     pub(crate) atlas_sampler: wgpu::Sampler,
     atlas_texture_bind_groups: FxHashMap<AtlasTextureId, CachedTextureBindGroup>,
     pub(crate) globals_buffer: wgpu::Buffer,
@@ -406,7 +407,7 @@ impl WgpuRenderer {
                 surface_caps
                     .formats
                     .iter()
-                    .find(|format| !format.has_srgb_suffix())
+                    .find(|format| !crate::fast::pipelines::is_srgb(format))
                     .copied()
             })
             .or_else(|| surface_caps.formats.first().copied())
@@ -1104,9 +1105,8 @@ impl WgpuRenderer {
         };
         crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         let resources = &mut core.resources;
-        resources.pipelines = WgpuRendererCore::create_pipelines(
-            &resources.device,
-            &resources.bind_group_layouts,
+        crate::fast::pipelines::update(
+            resources,
             format,
             new_alpha_mode,
             core.rendering_params.path_sample_count,
@@ -1257,15 +1257,11 @@ impl WgpuRendererCore {
         let uses_webgl_instance_data = context.uses_webgl_instance_data();
         let dual_source_blending =
             context.supports_dual_source_blending() && !uses_webgl_instance_data;
-        let bind_group_layouts = Self::create_bind_group_layouts(&device, uses_webgl_instance_data);
-        let pipelines = Self::create_pipelines(
-            &device,
-            &bind_group_layouts,
+        let (bind_group_layouts, pipelines) = crate::fast::pipelines::get(
+            context,
             target_format,
             alpha_mode,
             rendering_params.path_sample_count,
-            dual_source_blending,
-            uses_webgl_instance_data,
         );
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
@@ -1374,6 +1370,9 @@ impl WgpuRendererCore {
                 device,
                 queue,
                 pipelines,
+                fast_pipeline_cache: crate::fast::pipelines::Cache::clone(
+                    &context.fast_pipeline_cache,
+                ),
                 bind_group_layouts,
                 atlas_sampler,
                 atlas_texture_bind_groups: FxHashMap::default(),

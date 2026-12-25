@@ -1,7 +1,7 @@
 mod client;
 mod clipboard;
 mod cursor;
-mod display;
+pub(crate) mod display;
 mod popup;
 mod serial;
 pub(crate) mod window;

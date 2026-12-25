@@ -429,6 +429,7 @@ mod tests {
                     memory_hints: wgpu::MemoryHints::MemoryUsage,
                     trace: wgpu::Trace::Off,
                     experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                    #[cfg(not(feature = "fast-wgpu-30"))]
                     default_queue: wgpu::QueueDescriptor::default(),
                 })
                 .await

@@ -25,7 +25,7 @@ use smallvec::SmallVec;
 use wayland_backend::client::ObjectId;
 use wayland_backend::protocol::WEnum;
 use wayland_client::event_created_child;
-use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+use wayland_client::globals::{GlobalList, GlobalListContents};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_data_offer::WlDataOffer;
@@ -82,7 +82,7 @@ use xkbcommon::xkb::ffi::XKB_KEYMAP_FORMAT_TEXT_V1;
 use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
 use super::{
-    display::{WaylandDisplay, refresh_interval_from_millihertz},
+    display::refresh_interval_from_millihertz,
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
@@ -361,6 +361,7 @@ pub struct Output {
 pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
     globals: Globals,
+    pub(crate) fast_outputs: crate::fast::wayland_outputs::Outputs,
     pub gpu_context: GpuContext,
     pub compositor_gpu: Option<CompositorGpuHint>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
@@ -371,20 +372,20 @@ pub(crate) struct WaylandClientState {
     cursor_shape_device: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     data_device: Option<wl_data_device::WlDataDevice>,
     primary_selection: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
-    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
-    pre_edit_text: Option<String>,
-    ime_pre_edit: Option<String>,
-    composing: bool,
+    pub(crate) text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
+    pub(crate) pre_edit_text: Option<String>,
+    pub(crate) ime_pre_edit: Option<String>,
+    pub(crate) composing: bool,
     last_ime_cursor_rectangle: Option<ImeCursorRectangle>,
     // Surface to Window mapping
-    windows: HashMap<ObjectId, WaylandWindowStatePtr>,
+    pub(crate) windows: HashMap<ObjectId, WaylandWindowStatePtr>,
     pub(crate) fast_composition_input_surfaces: crate::fast::composition::wayland::InputSurfaces,
     // Output to scale mapping
-    outputs: HashMap<ObjectId, Output>,
+    pub(crate) outputs: HashMap<ObjectId, Output>,
     // Kept after each `done`, since outputs only resend the properties that
     // changed before the next one.
     in_progress_outputs: HashMap<ObjectId, InProgressOutput>,
-    wl_outputs: HashMap<ObjectId, wl_output::WlOutput>,
+    pub(crate) wl_outputs: HashMap<ObjectId, wl_output::WlOutput>,
     // Registry global names of the outputs, for `global_remove`.
     output_globals: HashMap<u32, ObjectId>,
     keyboard_layout: LinuxKeyboardLayout,
@@ -393,7 +394,7 @@ pub(crate) struct WaylandClientState {
     drag: DragState,
     external_drag: Option<ExternalDrag>,
     click: ClickState,
-    repeat: KeyRepeat,
+    pub(crate) repeat: KeyRepeat,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     axis_source: AxisSource,
@@ -404,12 +405,12 @@ pub(crate) struct WaylandClientState {
     horizontal_modifier: f32,
     scroll_event_received: bool,
     enter_token: Option<()>,
-    button_pressed: Option<MouseButton>,
-    mouse_focused_window: Option<WaylandWindowStatePtr>,
-    keyboard_focused_window: Option<WaylandWindowStatePtr>,
+    pub(crate) button_pressed: Option<MouseButton>,
+    pub(crate) mouse_focused_window: Option<WaylandWindowStatePtr>,
+    pub(crate) keyboard_focused_window: Option<WaylandWindowStatePtr>,
     loop_handle: LoopHandle<'static, ()>,
     cursor_style: Option<CursorStyle>,
-    cursor_hidden_window: Option<WaylandWindowStatePtr>,
+    pub(crate) cursor_hidden_window: Option<WaylandWindowStatePtr>,
     clipboard: Clipboard,
     data_offers: Vec<DataOffer<WlDataOffer>>,
     primary_data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
@@ -420,7 +421,7 @@ pub(crate) struct WaylandClientState {
     /// Long-lived sources this client registered on the loop, removed when it drops.
     registrations: Vec<RegistrationToken>,
     pub common: Rc<RefCell<LinuxCommon>>,
-    ime_enabled: Option<bool>,
+    pub(crate) ime_enabled: Option<bool>,
 }
 
 struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowStatePtr> {
@@ -548,8 +549,8 @@ pub struct ClickState {
 pub(crate) struct KeyRepeat {
     characters_per_second: u32,
     delay: Duration,
-    current_id: u64,
-    current_keycode: Option<xkb::Keycode>,
+    pub(crate) current_id: u64,
+    pub(crate) current_keycode: Option<xkb::Keycode>,
 }
 
 pub(crate) enum PendingActivation {
@@ -588,7 +589,7 @@ impl WaylandClientStatePtr {
     /// Reports that the outputs may have changed. The client state and
     /// `LinuxCommon` must not be borrowed, since GPUI reads the displays while
     /// handling it.
-    fn report_displays_changed(&self) {
+    pub(crate) fn report_displays_changed(&self) {
         let common = self.get_client().borrow().common.clone();
         let callback = common.borrow_mut().callbacks.displays_changed.take();
         if let Some(mut callback) = callback {
@@ -920,7 +921,7 @@ impl Drop for WaylandConnection {
 const WL_DATA_DEVICE_MANAGER_VERSION: u32 = 3;
 
 /// Returns the path of the socket that `WAYLAND_DISPLAY` names, as libwayland resolves it.
-fn wayland_socket_path(environment: &GraphicalEnvironment) -> anyhow::Result<PathBuf> {
+pub(crate) fn wayland_socket_path(environment: &GraphicalEnvironment) -> anyhow::Result<PathBuf> {
     let display = environment
         .wayland_display
         .as_ref()
@@ -981,25 +982,10 @@ impl WaylandConnection {
         handle: LoopHandle<'static, ()>,
         common: Rc<RefCell<LinuxCommon>>,
         environment: &GraphicalEnvironment,
-        inherited_socket: Option<UnixStream>,
+        fast_prepared: crate::fast::wayland_startup::Prepared,
         activation_token: Option<String>,
     ) -> anyhow::Result<Self> {
-        let stream = match inherited_socket {
-            Some(stream) => stream,
-            None => {
-                let socket_path = wayland_socket_path(environment)?;
-                UnixStream::connect(&socket_path).with_context(|| {
-                    format!(
-                        "failed to connect to Wayland compositor at {}",
-                        socket_path.display()
-                    )
-                })?
-            }
-        };
-        let conn =
-            Connection::from_socket(stream).context("failed to connect to Wayland compositor")?;
-        let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)
-            .context("failed to initialize Wayland registry")?;
+        let (conn, globals, event_queue, compositor_gpu) = fast_prepared;
         let qh = event_queue.handle();
 
         let mut seat: Option<wl_seat::WlSeat> = None;
@@ -1037,7 +1023,6 @@ impl WaylandConnection {
             Ok(())
         })?;
 
-        let compositor_gpu = detect_compositor_gpu();
         let gpu_context = Rc::new(RefCell::new(None));
 
         let (frame_ping, frame_ping_source) =
@@ -1045,6 +1030,8 @@ impl WaylandConnection {
         let seat = seat.context("Wayland compositor does not provide wl_seat")?;
         let foreground_executor = common.borrow().foreground_executor.clone();
         let background_executor = common.borrow().background_executor.clone();
+        let fast_outputs =
+            crate::fast::wayland_outputs::Outputs::new(&globals, &qh, wl_outputs.values());
         let globals = Globals::new(
             globals,
             foreground_executor,
@@ -1067,6 +1054,7 @@ impl WaylandConnection {
         let cursor = Cursor::new(&conn, &globals, 24);
 
         let state = Rc::new(RefCell::new(WaylandClientState {
+            fast_outputs,
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context,
@@ -1150,6 +1138,7 @@ impl WaylandConnection {
         }));
 
         // From here on, `Drop` removes whatever was registered if a later step fails.
+        crate::fast::native_window::register_client(&state);
         let client = Self(state);
         let pointer = WaylandClientStatePtr(Rc::downgrade(&client.0));
 
@@ -1206,14 +1195,6 @@ impl WaylandConnection {
             "failed to register desktop portal source",
         )?;
 
-        // Receive the outputs' descriptions now, so displays are known before
-        // the app's first windows open.
-        let mut pointer = pointer;
-        event_queue
-            .roundtrip(&mut pointer)
-            .context("failed to receive initial Wayland state")
-            .log_err();
-
         client.register_source(
             crate::fast::wayland_connection::insert_source(&handle, conn, event_queue, pointer),
             "failed to register Wayland connection source",
@@ -1247,19 +1228,7 @@ impl WaylandConnection {
     }
 
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        self.0
-            .borrow()
-            .outputs
-            .iter()
-            .map(|(id, output)| {
-                Rc::new(WaylandDisplay {
-                    id: id.clone(),
-                    name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
-                    refresh_interval: output.refresh_interval,
-                }) as Rc<dyn PlatformDisplay>
-            })
-            .collect()
+        crate::fast::wayland_outputs::displays(&self.0.borrow())
     }
 
     pub(crate) fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
@@ -1528,8 +1497,8 @@ impl WaylandConnection {
     }
 }
 
-struct DmabufProbeState {
-    device: Option<u64>,
+pub(crate) struct DmabufProbeState {
+    pub(crate) device: Option<u64>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for DmabufProbeState {
@@ -1573,23 +1542,8 @@ impl Dispatch<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, ()> for Dm
     }
 }
 
-fn detect_compositor_gpu() -> Option<CompositorGpuHint> {
-    let connection = Connection::connect_to_env().ok()?;
-    let (globals, mut event_queue) = registry_queue_init::<DmabufProbeState>(&connection).ok()?;
-    let queue_handle = event_queue.handle();
-
-    let dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 =
-        globals.bind(&queue_handle, 4..=4, ()).ok()?;
-    let feedback = dmabuf.get_default_feedback(&queue_handle, ());
-
-    let mut state = DmabufProbeState { device: None };
-
-    event_queue.roundtrip(&mut state).ok()?;
-
-    feedback.destroy();
-    dmabuf.destroy();
-
-    crate::linux::compositor_gpu_hint_from_dev_t(state.device?)
+pub(crate) fn detect_compositor_gpu(connection: &Connection) -> Option<CompositorGpuHint> {
+    crate::fast::wayland_startup::probe_gpu(connection)
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStatePtr {
@@ -1635,6 +1589,11 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         .in_progress_outputs
                         .insert(output.id(), InProgressOutput::default());
                     state.output_globals.insert(name, output.id());
+                    crate::fast::wayland_outputs::Outputs::add(
+                        &mut state.fast_outputs,
+                        &output,
+                        qh,
+                    );
                     state.wl_outputs.insert(output.id(), output);
                 }
                 _ => {}
@@ -1643,6 +1602,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 let Some(id) = state.output_globals.remove(&name) else {
                     return;
                 };
+                crate::fast::wayland_outputs::Outputs::remove(&mut state.fast_outputs, &id);
                 let was_complete = state.outputs.remove(&id).is_some();
                 state.in_progress_outputs.remove(&id);
                 if let Some(output) = state.wl_outputs.remove(&id)
@@ -1686,7 +1646,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
         state: &mut WaylandClientStatePtr,
-        _: &wl_callback::WlCallback,
+        fast_callback: &wl_callback::WlCallback,
         event: wl_callback::Event,
         surface_id: &ObjectId,
         _: &Connection,
@@ -1698,6 +1658,9 @@ impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
             return;
         };
         drop(state);
+        if !crate::fast::native_window::current_callback(&window, fast_callback) {
+            return;
+        }
 
         // The callback's timestamp uses a clock the protocol leaves unspecified,
         // so frame timing measures from receipt, as the other platforms do.
